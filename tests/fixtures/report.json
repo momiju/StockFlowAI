@@ -1,0 +1,116 @@
+{
+  "tables": [
+    "<table>\n  <thead>\n    <tr>\n      <th>재고 상태</th>\n      <th>상품 수</th>\n      <th>비율</th>\n    </tr>\n  </thead>\n  <tbody>\n    \n  <tr>\n    <td>정상 재고</td>\n    <td>1종</td>\n    <td>16.7%</td>\n  </tr>\n\n  <tr>\n    <td>품절 상품</td>\n    <td>1종</td>\n    <td>16.7%</td>\n  </tr>\n\n  <tr>\n    <td>재고 부족</td>\n    <td>2종</td>\n    <td>33.3%</td>\n  </tr>\n\n  <tr>\n    <td>음수 재고</td>\n    <td>1종</td>\n    <td>16.7%</td>\n  </tr>\n\n  <tr>\n    <td>최근 판매량 없음</td>\n    <td>1종</td>\n    <td>16.7%</td>\n  </tr>\n\n  </tbody>\n</table>",
+    "<table>\n  <thead>\n    <tr>\n      <th>순번</th>\n      <th>상품코드</th>\n      <th>상품명</th>\n      <th>공급업체</th>\n      <th>현재고</th>\n      <th>권장 발주량</th>\n    </tr>\n  </thead>\n  <tbody>\n    \n  <tr>\n    <td>1</td>\n    <td>SKU-2</td>\n    <td>상품 &lt;2&gt;</td>\n    <td>A&amp;B</td>\n    <td>0</td>\n    <td class=\"highlight\">5</td>\n  </tr>\n\n  <tr>\n    <td>2</td>\n    <td>SKU-3</td>\n    <td>상품 &lt;3&gt;</td>\n    <td>A&amp;B</td>\n    <td>2</td>\n    <td class=\"highlight\">3</td>\n  </tr>\n\n  </tbody>\n</table>"
+  ],
+  "slack_blocks": {
+    "blocks": [
+      {
+        "type": "header",
+        "text": {
+          "type": "plain_text",
+          "text": "📦 재고 분석 및 발주 검토 알림",
+          "emoji": true
+        }
+      },
+      {
+        "type": "context",
+        "elements": [
+          {
+            "type": "mrkdwn",
+            "text": "*매장:* TEST | *기준일:* 2026-04-24"
+          }
+        ]
+      },
+      {
+        "type": "divider"
+      },
+      {
+        "type": "section",
+        "text": {
+          "type": "mrkdwn",
+          "text": "*📊 재고 분석 결과*"
+        }
+      },
+      {
+        "type": "section",
+        "fields": [
+          {
+            "type": "mrkdwn",
+            "text": "*전체 상품*\n6종"
+          },
+          {
+            "type": "mrkdwn",
+            "text": "*정상 재고*\n1종"
+          },
+          {
+            "type": "mrkdwn",
+            "text": "*품절 상품*\n1종"
+          },
+          {
+            "type": "mrkdwn",
+            "text": "*재고 부족*\n2종"
+          },
+          {
+            "type": "mrkdwn",
+            "text": "*음수 재고*\n1종"
+          },
+          {
+            "type": "mrkdwn",
+            "text": "*최근 판매량 없음*\n1종"
+          }
+        ]
+      },
+      {
+        "type": "divider"
+      },
+      {
+        "type": "section",
+        "text": {
+          "type": "mrkdwn",
+          "text": "*🚨 발주 검토 현황*"
+        },
+        "fields": [
+          {
+            "type": "mrkdwn",
+            "text": "*발주 검토 대상*\n2종"
+          },
+          {
+            "type": "mrkdwn",
+            "text": "*총 권장 발주량*\n8개"
+          }
+        ]
+      },
+      {
+        "type": "divider"
+      },
+      {
+        "type": "section",
+        "text": {
+          "type": "mrkdwn",
+          "text": "*📋 우선 발주 검토 상품 TOP 3*\n\n*1. SKU-2*\n공급업체: A&amp;B\n현재고: 0개 → 권장 발주: *5개*\n\n*2. SKU-3*\n공급업체: A&amp;B\n현재고: 2개 → 권장 발주: *3개*"
+        }
+      },
+      {
+        "type": "divider"
+      },
+      {
+        "type": "section",
+        "text": {
+          "type": "mrkdwn",
+          "text": "*💡 담당자 확인 사항*\n• 음수 재고 1종 확인\n• 입고 예정 수량 및 기존 발주 내역 확인\n• 실제 발주 전 담당자 최종 검토"
+        }
+      },
+      {
+        "type": "context",
+        "elements": [
+          {
+            "type": "mrkdwn",
+            "text": "과거 데이터를 기반으로 산출한 권장 정보입니다."
+          }
+        ]
+      }
+    ]
+  },
+  "notification_text": "[StockFlow AI] TEST | 발주 검토 2종 | 권장 발주량 8개 | 음수 재고 1종"
+}

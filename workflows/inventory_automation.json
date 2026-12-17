@@ -1,0 +1,381 @@
+{
+  "name": "StockFlow AI Inventory Automation",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -160,
+        -64
+      ],
+      "id": "ffcae9d8-e889-45be-90c8-077aaa5615d3",
+      "name": "When clicking ‘Execute workflow’"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_SPREADSHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_SHEET_ID"
+        },
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "store_id",
+              "lookupValue": "YOUR_STORE_ID"
+            }
+          ]
+        },
+        "options": {
+          "returnFirstMatch": false
+        }
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        64,
+        -64
+      ],
+      "id": "8b5e2b85-da12-4dfb-a59f-054b85e99930",
+      "name": "Get row(s) in sheet"
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\n\nfunction toNumber(value, field) {\n  if (value == null || String(value).trim() === \"\") {\n    throw new Error(`Missing value: ${field}`);\n  }\n\n  const num = Number(value);\n\n  if (!Number.isFinite(num)) {\n    throw new Error(`Invalid number: ${field}`);\n  }\n\n  return num;\n}\n\nreturn items.map((item, index) => {\n  const data = item.json;\n\n  const currentStock = toNumber(\n    data.current_stock, \"current_stock\"\n  );\n\n  const availableStock = toNumber(\n    data.available_stock, \"available_stock\"\n  );\n\n  const avgDailySales = toNumber(\n    data.avg_daily_sales, \"avg_daily_sales\"\n  );\n\n  const reorderPoint = toNumber(\n    data.reorder_point, \"reorder_point\"\n  );\n\n  const targetStock = toNumber(\n    data.target_stock, \"target_stock\"\n  );\n\n  const anomaly =\n    currentStock < 0 ||\n    String(data.stock_anomaly).toLowerCase() === \"true\";\n\n  let riskLevel;\n  let riskReason;\n  let orderQuantity = 0;\n\n  if (anomaly) {\n    riskLevel = \"ANOMALY\";\n    riskReason = \"음수 재고 - 담당자 확인 필요\";\n\n  } else if (avgDailySales === 0) {\n    riskLevel = \"NO_DEMAND\";\n    riskReason = \"최근 30일 판매량 없음 - 수요 확인 필요\";\n\n  } else if (availableStock === 0) {\n    riskLevel = \"OUT_OF_STOCK\";\n    riskReason = \"최근 판매 이력이 있으나 현재 재고 없음\";\n    orderQuantity = targetStock;\n\n  } else if (availableStock <= reorderPoint) {\n    riskLevel = \"LOW_STOCK\";\n    riskReason = \"현재고가 재주문점 이하\";\n    orderQuantity = Math.max(\n      0, targetStock - availableStock\n    );\n\n  } else {\n    riskLevel = \"NORMAL\";\n    riskReason = \"재고 정상\";\n  }\n\n  return {\n    json: {\n      ...data,\n      risk_level: riskLevel,\n      risk_reason: riskReason,\n      recommended_order_qty: orderQuantity,\n      needs_order: orderQuantity > 0,\n      needs_review:\n        anomaly ||\n        orderQuantity > 0 ||\n        riskLevel === \"NO_DEMAND\"\n    },\n    pairedItem: { item: index }\n  };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        288,
+        -64
+      ],
+      "id": "9bfe43cb-3ddc-41dc-a26e-e4cba10657b2",
+      "name": "Analyze Inventory"
+    },
+    {
+      "parameters": {
+        "jsCode": "const products = $input.all().map(item => item.json);\n\n// 재고 위험 유형별 집계\nconst counts = {\n  ANOMALY: 0,\n  OUT_OF_STOCK: 0,\n  LOW_STOCK: 0,\n  NO_DEMAND: 0,\n  NORMAL: 0\n};\n\nfor (const product of products) {\n  counts[product.risk_level]++;\n}\n\n// 발주 검토 대상 추출 및 우선순위 정렬\nconst orderProducts = products\n  .filter(p => p.needs_order)\n  .sort((a, b) => {\n    const priority = {\n      OUT_OF_STOCK: 0,\n      LOW_STOCK: 1\n    };\n\n    return (\n      priority[a.risk_level] -\n      priority[b.risk_level] ||\n      Number(b.avg_daily_sales) -\n      Number(a.avg_daily_sales)\n    );\n  });\n\n// 총 권장 발주량 계산\nconst totalOrderQuantity = orderProducts.reduce(\n  (sum, p) => sum + p.recommended_order_qty,\n  0\n);\n\n// 우선 발주 검토 상품 최대 10개 추출\nconst topProducts = orderProducts\n  .slice(0, 10)\n  .map(p => ({\n    product_id: p.product_id,\n    product_name: p.product_name,\n    supplier: p.supplier,\n    current_stock: p.current_stock,\n    gross_sales_30d: p.gross_sales_30d,\n    reorder_point: p.reorder_point,\n    target_stock: p.target_stock,\n    recommended_order_qty: p.recommended_order_qty,\n    risk_level: p.risk_level\n  }));\n\n// 최종 집계 결과 반환\nreturn [{\n  json: {\n    execution_id: $execution.id,\n    executed_at: new Date().toISOString(),\n    reference_date: products[0]?.reference_date,\n    store_id: products[0]?.store_id,\n    total_products: products.length,\n    normal_count: counts.NORMAL,\n    anomaly_count: counts.ANOMALY,\n    out_of_stock_count: counts.OUT_OF_STOCK,\n    low_stock_count: counts.LOW_STOCK,\n    no_demand_count: counts.NO_DEMAND,\n    order_product_count: orderProducts.length,\n    total_order_quantity: totalOrderQuantity,\n    needs_action:\n      orderProducts.length > 0 ||\n      counts.ANOMALY > 0,\n    priority_products: topProducts\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        512,
+        -64
+      ],
+      "id": "264f665c-2259-4c14-b3e5-163303116224",
+      "name": "Summarize Inventory"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "73c1ce1f-e2e2-4042-bbaa-8f073199e404",
+              "leftValue": "={{ $json.needs_action }}",
+              "rightValue": false,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        736,
+        -64
+      ],
+      "id": "174739a4-0f75-440a-bab7-f42d6a85e714",
+      "name": "Check Action Required"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=유통 재고 분석 담당자로서 아래 집계만 근거로 한국어 분석 의견을 작성하세요.\n출력은 다음 세 필드만 가진 JSON 객체 하나입니다.\n{\"executive_summary\":\"재고 상황을 해석한 한 문장\",\"risk_insights\":[\"위험 요인\"],\"recommended_actions\":[\"담당자가 확인할 구체적 조치\"]}\n두 배열은 각각 1~3개의 짧은 일반 문장으로 작성하세요. 각 문장은 180자 이내입니다.\n통계, 수치, 상품 목록, 상품코드, 제목을 반복하지 마세요. 발주량을 계산하지 마세요.\n각 항목은 서로 다른 내용을 담으세요. 판매 기록 부재를 수요 부재로 단정하지 말고 입고 여부나 원인을 추측하지 마세요.\nMarkdown, HTML, 코드 블록, 글머리표, 줄바꿈, 부연 설명을 쓰지 마세요.\n\n집계 자료\n{{ JSON.stringify({total_products:$json.total_products, normal_count:$json.normal_count, out_of_stock_count:$json.out_of_stock_count, low_stock_count:$json.low_stock_count, anomaly_count:$json.anomaly_count, no_demand_count:$json.no_demand_count, order_product_count:$json.order_product_count, total_order_quantity:$json.total_order_quantity}) }}",
+        "batching": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        960,
+        -160
+      ],
+      "id": "e02a3dd8-531c-476e-b16b-6d1310f78f30",
+      "name": "Generate Inventory Report",
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        896,
+        48
+      ],
+      "id": "cce95ad9-d8ae-4592-9167-4b5b85c83acf",
+      "name": "Google Gemini Chat Model"
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_SLACK_CHANNEL_ID"
+        },
+        "messageType": "block",
+        "blocksUi": "={{ JSON.stringify($('Format Slack Message').first().json.slack_blocks) }}",
+        "text": "={{ $('Format Slack Message').first().json.notification_text }}",
+        "otherOptions": {}
+      },
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.7,
+      "position": [
+        2208,
+        -160
+      ],
+      "id": "9c303047-5055-4a81-ae04-839e2ae7d276",
+      "name": "Send a message"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 재고 분석 집계 데이터 가져오기\nconst data = $('Summarize Inventory').first().json;\n\n// 응답 전체가 유효할 때만 보고서에 사용한다.\nfunction isSentence(value) {\n  if (typeof value !== 'string') return false;\n  const text = value.trim();\n  return text.length > 0 && text.length <= 180 &&\n    !/[\\r\\n\\x60*|]|^(?:#|>|[-+•]\\s|\\d+[.)]\\s)|__|~~|_[^_]+_|\\[.*?\\]\\s*[(\\[]|<\\/?[a-z][^>]*>/i.test(text);\n}\n\nfunction isList(value) {\n  return Array.isArray(value) && value.length >= 1 &&\n    value.length <= 3 && value.every(isSentence);\n}\n\nfunction parseReport(response) {\n  if (response.error || typeof response.text !== 'string') return null;\n  let report;\n  try {\n    report = JSON.parse(response.text);\n  } catch {\n    return null;\n  }\n  if (!report || Object.keys(report).length !== 3 ||\n      !isSentence(report.executive_summary) ||\n      !isList(report.risk_insights) ||\n      !isList(report.recommended_actions)) return null;\n  return report;\n}\n\nconst report = parseReport($input.first().json);\n\n// Slack 특수문자 처리\nconst escapeSlack = value => String(value ?? '')\n  .replace(/&/g, '&amp;')\n  .replace(/</g, '&lt;')\n  .replace(/>/g, '&gt;');\n\n// 우선 발주 검토 상품 TOP 3\nconst priorityProducts = data.priority_products\n  .slice(0, 3)\n  .map((p, index) => {\n    return (\n      `*${index + 1}. ${escapeSlack(p.product_id)}*\\n` +\n      `공급업체: ${escapeSlack(p.supplier)}\\n` +\n      `현재고: ${p.current_stock}개 → ` +\n      `권장 발주: *${p.recommended_order_qty}개*`\n    );\n  })\n  .join('\\n\\n') || '발주 검토 대상 없음';\n\n// Slack Block Kit 텍스트 생성 함수\nconst markdown = text => ({\n  type: 'mrkdwn',\n  text\n});\n\n// 메시지 UI 구성\nconst blocks = [\n  {\n    type: 'header',\n    text: {\n      type: 'plain_text',\n      text: '📦 재고 분석 및 발주 검토 알림',\n      emoji: true\n    }\n  },\n  {\n    type: 'context',\n    elements: [\n      markdown(\n        `*매장:* ${data.store_id} | ` +\n        `*기준일:* ${data.reference_date}`\n      )\n    ]\n  },\n  {\n    type: 'divider'\n  },\n  {\n    type: 'section',\n    text: markdown('*📊 재고 분석 결과*')\n  },\n  {\n    type: 'section',\n    fields: [\n      markdown(\n        `*전체 상품*\\n${data.total_products}종`\n      ),\n      markdown(\n        `*정상 재고*\\n${data.normal_count}종`\n      ),\n      markdown(\n        `*품절 상품*\\n${data.out_of_stock_count}종`\n      ),\n      markdown(\n        `*재고 부족*\\n${data.low_stock_count}종`\n      ),\n      markdown(\n        `*음수 재고*\\n${data.anomaly_count}종`\n      ),\n      markdown(\n        `*최근 판매량 없음*\\n${data.no_demand_count}종`\n      )\n    ]\n  },\n  {\n    type: 'divider'\n  },\n  {\n    type: 'section',\n    text: markdown('*🚨 발주 검토 현황*'),\n    fields: [\n      markdown(\n        `*발주 검토 대상*\\n${data.order_product_count}종`\n      ),\n      markdown(\n        `*총 권장 발주량*\\n${data.total_order_quantity}개`\n      )\n    ]\n  },\n  {\n    type: 'divider'\n  },\n  {\n    type: 'section',\n    text: markdown(\n      '*📋 우선 발주 검토 상품 TOP 3*\\n\\n' +\n      priorityProducts\n    )\n  },\n  {\n    type: 'divider'\n  },\n  {\n    type: 'section',\n    text: markdown(\n      '*💡 담당자 확인 사항*\\n' +\n      `• 음수 재고 ${data.anomaly_count}종 확인\\n` +\n      '• 입고 예정 수량 및 기존 발주 내역 확인\\n' +\n      '• 실제 발주 전 담당자 최종 검토'\n    )\n  },\n  {\n    type: 'context',\n    elements: [\n      markdown(\n        '과거 데이터를 기반으로 산출한 권장 정보입니다.'\n      )\n    ]\n  }\n];\n\n// Slack 알림 미리보기\nconst notificationText =\n  `[StockFlow AI] ${data.store_id} | ` +\n  `발주 검토 ${data.order_product_count}종 | ` +\n  `권장 발주량 ${data.total_order_quantity}개 | ` +\n  `음수 재고 ${data.anomaly_count}종`;\n\nreturn [{\n  json: {\n    ...data,\n    ai_report: report,\n    ai_analysis_failed: report === null,\n    slack_blocks: { blocks },\n    notification_text: notificationText\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1312,
+        -160
+      ],
+      "id": "0f347770-424a-4eb1-bb12-6bca4ed92771",
+      "name": "Format Slack Message"
+    },
+    {
+      "parameters": {
+        "jsCode": "const data = $input.first().json;\n\n// HTML 특수문자 처리\nconst escapeHtml = value => String(value ?? '')\n  .replace(/&/g, '&amp;')\n  .replace(/</g, '&lt;')\n  .replace(/>/g, '&gt;')\n  .replace(/\"/g, '&quot;')\n  .replace(/'/g, '&#39;');\n\n// 재고 분석 현황\nconst inventoryStats = [\n  ['정상 재고', data.normal_count],\n  ['품절 상품', data.out_of_stock_count],\n  ['재고 부족', data.low_stock_count],\n  ['음수 재고', data.anomaly_count],\n  ['최근 판매량 없음', data.no_demand_count]\n];\n\n// 재고 현황 테이블 생성\nconst statsRows = inventoryStats.map(([label, count]) => `\n  <tr>\n    <td>${label}</td>\n    <td>${count}종</td>\n    <td>${data.total_products > 0\n      ? (count / data.total_products * 100).toFixed(1)\n      : '0.0'}%</td>\n  </tr>\n`).join('');\n\n// 우선 발주 검토 상품 테이블 생성\nconst productRows = data.priority_products.map((p, i) => `\n  <tr>\n    <td>${i + 1}</td>\n    <td>${escapeHtml(p.product_id)}</td>\n    <td>${escapeHtml(p.product_name)}</td>\n    <td>${escapeHtml(p.supplier)}</td>\n    <td>${p.current_stock}</td>\n    <td class=\"highlight\">${p.recommended_order_qty}</td>\n  </tr>\n`).join('');\n\nconst report = data.ai_report;\nconst asList = entries => entries.map(text => `<li>${escapeHtml(text)}</li>`).join('');\nconst analysis = data.ai_analysis_failed\n  ? '<p class=\"warning\">AI 분석 실패 · 기본 보고서입니다. 위 재고 현황과 발주 검토 표를 확인하세요.</p>'\n  : `<p>${escapeHtml(report.executive_summary)}</p>\n     <strong>위험 요인</strong><ul>${asList(report.risk_insights)}</ul>`;\nconst actions = data.ai_analysis_failed\n  ? ['실재고와 전산 재고를 대조하세요.', '기존 발주 내역과 입고 예정량을 확인하세요.']\n  : report.recommended_actions;\n\n// 동적 HTML 보고서 생성\nconst html = `\n<!DOCTYPE html>\n<html lang=\"ko\">\n<head>\n<meta charset=\"UTF-8\">\n<title>StockFlow AI Inventory Report</title>\n\n<style>\n  @page {\n    size: A4;\n    margin: 16mm;\n  }\n\n  * {\n    box-sizing: border-box;\n  }\n\n  body {\n    font-family: \"Noto Sans CJK KR\", sans-serif;\n    color: #263442;\n    font-size: 12px;\n    line-height: 1.7;\n    overflow-wrap: anywhere;\n  }\n\n  .brand {\n    font-size: 16px;\n    font-weight: bold;\n    color: #234B63;\n    border-bottom: 3px solid #234B63;\n    padding-bottom: 10px;\n  }\n\n  h1 {\n    font-size: 25px;\n    margin-bottom: 5px;\n    color: #234B63;\n  }\n\n  h2 {\n    font-size: 17px;\n    color: #234B63;\n    margin-top: 28px;\n    border-bottom: 1px solid #dce3e9;\n    padding-bottom: 7px;\n    break-after: avoid;\n  }\n\n  .meta {\n    color: #687887;\n    margin-bottom: 20px;\n  }\n\n  .summary {\n    display: flex;\n    gap: 12px;\n    margin: 20px 0;\n  }\n\n  .summary-card {\n    flex: 1;\n    padding: 16px;\n    background: #eef3f7;\n    border-radius: 6px;\n  }\n\n  .summary-card strong {\n    display: block;\n    font-size: 25px;\n    color: #234B63;\n  }\n\n  table {\n    width: 100%;\n    border-collapse: collapse;\n    font-size: 11px;\n  }\n\n  th, td {\n    padding: 8px;\n    border: 1px solid #dce3e9;\n    text-align: left;\n  }\n\n  th {\n    background: #eef3f7;\n  }\n\n  thead {\n    display: table-header-group;\n  }\n\n  tr {\n    break-inside: avoid;\n  }\n\n  .highlight {\n    color: #b45309;\n    font-weight: bold;\n  }\n\n  .ai-report {\n    border-radius: 4px;\n    overflow-wrap: anywhere;\n    background: #f6f8fa;\n    padding: 16px;\n    border-left: 4px solid #234B63;\n  }\n\n  .ai-report p, ul, ol { margin: 4px 0 8px; }\n  ul, ol { padding-left: 20px; }\n  li { margin: 4px 0; break-inside: avoid; }\n  li::marker { color: #234B63; font-weight: bold; }\n  .warning { color: #92400e; font-weight: bold; }\n  .actions { padding: 10px 16px; border: 1px solid #dce3e9; }\n\n  .notice {\n    color: #687887;\n    font-size: 10px;\n    margin-top: 24px;\n  }\n\n  .footer {\n    border-top: 1px solid #dce3e9;\n    margin-top: 30px;\n    padding-top: 10px;\n    font-size: 10px;\n    color: #687887;\n  }\n</style>\n</head>\n\n<body>\n\n<div class=\"brand\">\n  StockFlow AI | INVENTORY REPORT\n</div>\n\n<h1>재고 분석 및 발주 검토 보고서</h1>\n\n<div class=\"meta\">\n  대상 매장: ${escapeHtml(data.store_id)}<br>\n  분석 기준일: ${escapeHtml(data.reference_date)}\n</div>\n\n<div class=\"summary\">\n  <div class=\"summary-card\">\n    전체 상품\n    <strong>${data.total_products}종</strong>\n  </div>\n\n  <div class=\"summary-card\">\n    발주 검토 대상\n    <strong>${data.order_product_count}종</strong>\n  </div>\n\n  <div class=\"summary-card\">\n    총 권장 발주량\n    <strong>${data.total_order_quantity}개</strong>\n  </div>\n</div>\n\n<h2>01. 재고 현황 분석</h2>\n\n<table>\n  <thead>\n    <tr>\n      <th>재고 상태</th>\n      <th>상품 수</th>\n      <th>비율</th>\n    </tr>\n  </thead>\n  <tbody>\n    ${statsRows}\n  </tbody>\n</table>\n\n<h2>02. 우선 발주 검토 상품</h2>\n\n<p>\n  발주 검토 대상 중 우선순위 상위 10개 이내의 상품입니다.\n</p>\n\n<table>\n  <thead>\n    <tr>\n      <th>순번</th>\n      <th>상품코드</th>\n      <th>상품명</th>\n      <th>공급업체</th>\n      <th>현재고</th>\n      <th>권장 발주량</th>\n    </tr>\n  </thead>\n  <tbody>\n    ${productRows || '<tr><td colspan=\"6\">발주 검토 대상 없음</td></tr>'}\n  </tbody>\n</table>\n\n<section>\n  <h2>03. AI 종합 분석</h2>\n  <div class=\"ai-report\">${analysis}</div>\n</section>\n<section>\n  <h2>04. 담당자 조치 사항${data.ai_analysis_failed ? ' (기본 안내)' : ''}</h2>\n  <div class=\"actions\"><ol>${asList(actions)}</ol></div>\n</section>\n\n<p class=\"notice\">\n  본 보고서는 과거 유통 데이터를 기반으로 생성되었습니다.\n  권장 발주량은 실제 발주 확정 수량이 아니며,\n  입고 예정 수량과 실재고에 대한 담당자의 최종 검토가 필요합니다.\n  최근 판매량이 없다고 해서 실제 수요가 없는 것으로\n  단정할 수 없습니다.\n</p>\n\n<div class=\"footer\">\n  StockFlow AI · Automated Inventory Report<br>\n  Execution ID: ${escapeHtml(data.execution_id)}\n</div>\n\n</body>\n</html>\n`;\n\n// HTML 및 PDF 파일명 반환\nreturn [{\n  json: {\n    ...data,\n    html,\n    pdf_filename:\n      `inventory_report_${data.store_id}_${data.reference_date}.pdf`\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1536,
+        -160
+      ],
+      "id": "abfa647a-5ccb-4489-8fcd-2b644bceff29",
+      "name": "Build HTML Report"
+    },
+    {
+      "parameters": {
+        "operation": "toText",
+        "sourceProperty": "html",
+        "options": {
+          "encoding": "utf8",
+          "fileName": "index.html"
+        }
+      },
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.2,
+      "position": [
+        1760,
+        -160
+      ],
+      "id": "fd9398cf-f249-44fe-a108-085e3ef644c2",
+      "name": "Convert HTML to File"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://gotenberg:3000/forms/chromium/convert/html",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Gotenberg-Output-Filename",
+              "value": "={{ $('Build HTML Report').first().json.pdf_filename.replace(/\\.pdf$/, '') }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "multipart-form-data",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "parameterType": "formBinaryData",
+              "name": "files",
+              "inputDataFieldName": "data"
+            },
+            {
+              "name": "printBackground",
+              "value": "true"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1984,
+        -160
+      ],
+      "id": "1652919a-ce17-401e-b920-7f1d0f7456fd",
+      "name": "Generate PDF"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "When clicking ‘Execute workflow’": {
+      "main": [
+        [
+          {
+            "node": "Get row(s) in sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get row(s) in sheet": {
+      "main": [
+        [
+          {
+            "node": "Analyze Inventory",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Analyze Inventory": {
+      "main": [
+        [
+          {
+            "node": "Summarize Inventory",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Summarize Inventory": {
+      "main": [
+        [
+          {
+            "node": "Check Action Required",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Action Required": {
+      "main": [
+        [
+          {
+            "node": "Generate Inventory Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Generate Inventory Report",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Inventory Report": {
+      "main": [
+        [
+          {
+            "node": "Format Slack Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Slack Message": {
+      "main": [
+        [
+          {
+            "node": "Build HTML Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build HTML Report": {
+      "main": [
+        [
+          {
+            "node": "Convert HTML to File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Convert HTML to File": {
+      "main": [
+        [
+          {
+            "node": "Generate PDF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate PDF": {
+      "main": [
+        [
+          {
+            "node": "Send a message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "nodeGroups": [],
+  "tags": []
+}

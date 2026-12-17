@@ -1,0 +1,67 @@
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Node.js
+node_modules/
+
+# IDE
+.idea/
+.vscode/
+
+# macOS
+.DS_Store
+
+# Credentials and runtime data
+credentials/
+n8n_data/
+
+# Raw and processed datasets
+data/
+
+# Generated reports
+reports/
+docs/test_report.pdf
+
+# Logs
+*.log
+# Secrets and local exports
+secrets/
+credentials.json
+credentials-*.json
+client_secret*.json
+service_account*.json
+service-account*.json
+token.json
+token.pickle
+*.pem
+*.key
+*.p12
+*.pfx
+.n8n/
+workflows/local/
+workflows/backups/
+*_local.json
+
+# Local databases, reports and tooling
+*.sqlite
+*.sqlite3
+*.sqlite-journal
+*.db
+docs/test_report*.pdf
+.coverage
+htmlcov/
+coverage/
+.mypy_cache/
+.ruff_cache/
+*.tmp
+*.bak
+*.swp
