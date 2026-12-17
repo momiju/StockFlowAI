@@ -6,8 +6,8 @@
       "type": "n8n-nodes-base.manualTrigger",
       "typeVersion": 1,
       "position": [
-        -160,
-        -64
+        0,
+        96
       ],
       "id": "ffcae9d8-e889-45be-90c8-077aaa5615d3",
       "name": "When clicking ‘Execute workflow’"
@@ -39,8 +39,8 @@
       "type": "n8n-nodes-base.googleSheets",
       "typeVersion": 4.7,
       "position": [
-        64,
-        -64
+        224,
+        96
       ],
       "id": "8b5e2b85-da12-4dfb-a59f-054b85e99930",
       "name": "Get row(s) in sheet"
@@ -52,8 +52,8 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        288,
-        -64
+        448,
+        96
       ],
       "id": "9bfe43cb-3ddc-41dc-a26e-e4cba10657b2",
       "name": "Analyze Inventory"
@@ -65,8 +65,8 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        512,
-        -64
+        672,
+        96
       ],
       "id": "264f665c-2259-4c14-b3e5-163303116224",
       "name": "Summarize Inventory"
@@ -99,8 +99,8 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.4,
       "position": [
-        736,
-        -64
+        896,
+        96
       ],
       "id": "174739a4-0f75-440a-bab7-f42d6a85e714",
       "name": "Check Action Required"
@@ -114,8 +114,8 @@
       "type": "@n8n/n8n-nodes-langchain.chainLlm",
       "typeVersion": 1.9,
       "position": [
-        960,
-        -160
+        1120,
+        0
       ],
       "id": "e02a3dd8-531c-476e-b16b-6d1310f78f30",
       "name": "Generate Inventory Report",
@@ -129,8 +129,8 @@
       "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
       "typeVersion": 1.2,
       "position": [
-        896,
-        48
+        1056,
+        208
       ],
       "id": "cce95ad9-d8ae-4592-9167-4b5b85c83acf",
       "name": "Google Gemini Chat Model"
@@ -151,11 +151,12 @@
       "type": "n8n-nodes-base.slack",
       "typeVersion": 2.7,
       "position": [
-        2208,
-        -160
+        1696,
+        -208
       ],
       "id": "9c303047-5055-4a81-ae04-839e2ae7d276",
-      "name": "Send a message"
+      "name": "Send Inventory Alert",
+      "onError": "continueRegularOutput"
     },
     {
       "parameters": {
@@ -164,8 +165,8 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        1312,
-        -160
+        1472,
+        0
       ],
       "id": "0f347770-424a-4eb1-bb12-6bca4ed92771",
       "name": "Format Slack Message"
@@ -177,8 +178,8 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        1536,
-        -160
+        1696,
+        0
       ],
       "id": "abfa647a-5ccb-4489-8fcd-2b644bceff29",
       "name": "Build HTML Report"
@@ -195,8 +196,8 @@
       "type": "n8n-nodes-base.convertToFile",
       "typeVersion": 1.2,
       "position": [
-        1760,
-        -160
+        1920,
+        0
       ],
       "id": "fd9398cf-f249-44fe-a108-085e3ef644c2",
       "name": "Convert HTML to File"
@@ -240,11 +241,154 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5,
       "position": [
-        1984,
-        -160
+        2144,
+        0
       ],
       "id": "1652919a-ce17-401e-b920-7f1d0f7456fd",
       "name": "Generate PDF"
+    },
+    {
+      "parameters": {
+        "name": "={{ $binary.data.fileName }}",
+        "driveId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "My Drive"
+        },
+        "folderId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_REPORTS_FOLDER_ID"
+        },
+        "options": {
+          "fields": [
+            "id",
+            "name",
+            "webViewLink"
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        3040,
+        128
+      ],
+      "id": "75b72a3f-3493-4907-b929-2cb644cd213c",
+      "name": "Save PDF Report"
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_SLACK_CHANNEL_ID"
+        },
+        "text": "={{ '📄 *재고 분석 상세 보고서*\\n\\n' +\n'*파일명:* ' + $json.name + '\\n' +\n'*저장 위치:* Google Drive / StockFlow AI / Reports\\n\\n' +\n'<' + $json.webViewLink + '|📥 상세 PDF 보고서 확인하기>' }}",
+        "otherOptions": {}
+      },
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.7,
+      "position": [
+        3264,
+        16
+      ],
+      "id": "5fbfa802-6cb3-4628-8c91-77e7fa13bf19",
+      "name": "Share PDF Report"
+    },
+    {
+      "parameters": {
+        "resource": "fileFolder",
+        "searchMethod": "query",
+        "queryString": "={{ \"name = '\" + $binary.data.fileName + \"' and 'YOUR_REPORTS_FOLDER_ID' in parents and trashed = false\" }}",
+        "returnAll": true,
+        "filter": {},
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        2352,
+        0
+      ],
+      "id": "192acdf7-3cde-4ac6-883e-58edc7d0d45e",
+      "name": "Search Existing Report",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// 기존 Google Drive 보고서 검색 결과\nconst searchResults = $input.all();\n\n// Generate PDF 노드의 원본 파일\nconst pdf = $('Generate PDF').first();\n\n// PDF 바이너리 데이터 검증\nif (!pdf.binary?.data) {\n  throw new Error('원본 PDF 파일을 찾을 수 없습니다.');\n}\n\n// Always Output Data는 검색 결과가 없을 때 빈 객체 한 건을 반환한다.\nconst results = searchResults.map(item => item.json);\nconst empty = results.length === 1 && results[0] &&\n  !Array.isArray(results[0]) && typeof results[0] === 'object' &&\n  Object.keys(results[0]).length === 0;\nconst existingReports = empty ? [] : results;\nif (existingReports.some(row => !row || 'error' in Object(row) ||\n    typeof row.id !== 'string' || !row.id.trim())) {\n  throw new Error('보고서 검색 결과를 확인할 수 없습니다.');\n}\n\n// 동일한 보고서가 여러 개 존재하면 실행 중단\nif (existingReports.length > 1) {\n  throw new Error(\n    '동일한 이름의 보고서가 여러 개 존재합니다.'\n  );\n}\n\nconst existingReport = existingReports[0] ?? null;\n\n// 검색 결과와 원본 PDF 데이터 통합\nreturn [{\n  json: {\n    report_exists: existingReport !== null,\n    existing_file_id: existingReport?.id ?? null,\n    file_name: pdf.binary.data.fileName,\n    matched_count: existingReports.length\n  },\n  binary: {\n    data: pdf.binary.data\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2576,
+        0
+      ],
+      "id": "1685e416-adfe-4897-bb70-0ab553c6c51d",
+      "name": "Restore PDF Data"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "457bf25a-3ea0-4372-8359-52c92584c924",
+              "leftValue": "={{ $json.report_exists }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        2800,
+        0
+      ],
+      "id": "eeac2796-cebf-4dbf-a8fe-dd897de1aad1",
+      "name": "Check Report Exists"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "fileId": {
+          "__rl": true,
+          "value": "={{ $json.existing_file_id }}",
+          "mode": "id"
+        },
+        "changeFileContent": true,
+        "newUpdatedFileName": "={{ $json.file_name }}",
+        "options": {
+          "fields": [
+            "id",
+            "name",
+            "webViewLink"
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        3024,
+        -96
+      ],
+      "id": "b11fddf3-85ee-464a-a3a6-a7abf5fcee67",
+      "name": "Update PDF Report"
     }
   ],
   "pinData": {},
@@ -333,6 +477,11 @@
             "node": "Build HTML Report",
             "type": "main",
             "index": 0
+          },
+          {
+            "node": "Send Inventory Alert",
+            "type": "main",
+            "index": 0
           }
         ]
       ]
@@ -363,7 +512,69 @@
       "main": [
         [
           {
-            "node": "Send a message",
+            "node": "Search Existing Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save PDF Report": {
+      "main": [
+        [
+          {
+            "node": "Share PDF Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search Existing Report": {
+      "main": [
+        [
+          {
+            "node": "Restore PDF Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Restore PDF Data": {
+      "main": [
+        [
+          {
+            "node": "Check Report Exists",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Report Exists": {
+      "main": [
+        [
+          {
+            "node": "Update PDF Report",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Save PDF Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update PDF Report": {
+      "main": [
+        [
+          {
+            "node": "Share PDF Report",
             "type": "main",
             "index": 0
           }

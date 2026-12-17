@@ -59,7 +59,7 @@ test('workflow export keeps local connections unconfigured', () => {
   assert.equal(sheet.documentId.value, 'YOUR_SPREADSHEET_ID');
   assert.equal(sheet.sheetName.value, 'YOUR_SHEET_ID');
   assert.equal(sheet.filtersUI.values[0].lookupValue, 'YOUR_STORE_ID');
-  assert.equal(params('Send a message').channelId.value, 'YOUR_SLACK_CHANNEL_ID');
+  assert.equal(params('Send Inventory Alert').channelId.value, 'YOUR_SLACK_CHANNEL_ID');
   assert.doesNotMatch(JSON.stringify(workflow), /cachedResult(Name|Url)/);
 });
 
@@ -126,7 +126,137 @@ test('Slack expressions resolve expected blocks and text with empty PDF JSON', (
     return { first: () => ({ json: formatted }) };
   };
   const evaluate = key => new Function('$', '$json',
-    'return ' + params('Send a message')[key].slice(3, -2))(getNode, {});
+    'return ' + params('Send Inventory Alert')[key].slice(3, -2))(getNode, {});
   assert.deepEqual(JSON.parse(evaluate('blocksUi')), expected.slack_blocks);
   assert.equal(evaluate('text'), expected.notification_text);
+});
+
+const node = name => workflow.nodes.find(n => n.name === name);
+const edges = name => workflow.connections[name].main.map(branch => branch.map(edge => edge.node));
+const pdf = { fileName: 'demo.pdf', data: 'ZGVtbw==', mimeType: 'application/pdf' };
+const restore = (results, binary = { data: pdf }) => {
+  const execute = new Function('$input', '$', params('Restore PDF Data').jsCode);
+  return execute({ all: () => results.map(json => ({ json })) }, name => {
+    assert.equal(name, 'Generate PDF');
+    return { first: () => ({ binary }) };
+  })[0];
+};
+
+function expression(source, { json, binary }) {
+  assert.ok(source.startsWith('={{') && source.endsWith('}}'));
+  return new Function('$json', '$binary', 'return ' + source.slice(3, -2))(json, binary);
+}
+
+function destination(item) {
+  const name = 'Check Report Exists';
+  const [condition] = params(name).conditions.conditions;
+  assert.equal(condition.operator.type, 'boolean');
+  assert.equal(condition.operator.operation, 'true');
+  const exists = expression(condition.leftValue, item);
+  assert.equal(typeof exists, 'boolean');
+  return edges(name)[exists ? 0 : 1];
+}
+
+test('empty Drive output selects upload with original filename', () => {
+  const item = restore([{}]);
+  assert.deepEqual(destination(item), ['Save PDF Report']);
+  assert.equal(item.json.existing_file_id, null);
+  assert.equal(item.json.matched_count, 0);
+  assert.equal(item.binary.data, pdf);
+  assert.equal(expression(params('Save PDF Report').name, item), 'demo.pdf');
+});
+
+test('single match selects update and restores original binary', () => {
+  const item = restore([{ id: 'file-one' }]);
+  assert.deepEqual(destination(item), ['Update PDF Report']);
+  assert.deepEqual(item.json, {
+    report_exists: true, existing_file_id: 'file-one', file_name: 'demo.pdf', matched_count: 1
+  });
+  assert.equal(item.binary.data, pdf);
+});
+
+test('update replaces content using the matched Drive ID', () => {
+  const update = params('Update PDF Report');
+  const item = restore([{ id: 'existing-two' }]);
+  assert.equal(update.operation, 'update');
+  assert.equal(update.changeFileContent, true);
+  assert.equal(expression(update.fileId.value, item), 'existing-two');
+  assert.equal(expression(update.newUpdatedFileName, item), 'demo.pdf');
+});
+
+test('duplicate reports stop processing', () => {
+  assert.throws(() => restore([{ id: 'one' }, { id: 'two' }]), /여러 개/);
+});
+
+test('missing source PDF stops processing', () => {
+  assert.throws(() => restore([{}], {}), /원본 PDF/);
+});
+
+test('search failures cannot select upload', () => {
+  const search = node('Search Existing Report');
+  assert.equal(search.onError ?? 'stopWorkflow', 'stopWorkflow');
+  assert.ok(!search.continueOnFail);
+  assert.ok(!node('Restore PDF Data').onError);
+  for (const row of [{ error: 'timeout' }, { error: {}, id: 'file' }, { id: '' }, { status: 503 }]) {
+    assert.throws(() => restore([row]), /검색 결과/);
+  }
+});
+
+test('Drive search and upload use one folder and exact filename', () => {
+  const search = params('Search Existing Report');
+  const folder = params('Save PDF Report').folderId.value;
+  assert.equal(folder, 'YOUR_REPORTS_FOLDER_ID');
+  assert.equal(node('Search Existing Report').alwaysOutputData, true);
+  assert.equal(search.returnAll, true);
+  assert.equal(search.searchMethod, 'query');
+  assert.equal(expression(search.queryString, { binary: { data: pdf } }),
+    "name = 'demo.pdf' and '" + folder + "' in parents and trashed = false");
+});
+
+test('both Drive writes return link fields and reach the same Slack node', () => {
+  for (const name of ['Update PDF Report', 'Save PDF Report']) {
+    assert.deepEqual(edges(name), [['Share PDF Report']]);
+    assert.ok(params(name).options.fields.includes('webViewLink'));
+    assert.ok(params(name).options.fields.includes('name'));
+  }
+});
+
+test('Slack report expression includes filename and clickable Drive link', () => {
+  const json = { name: 'demo.pdf', webViewLink: 'https://example.invalid/view/demo' };
+  const message = expression(params('Share PDF Report').text, { json });
+  assert.ok(message.includes(json.name));
+  assert.ok(message.includes('<' + json.webViewLink + '|📥 상세 PDF 보고서 확인하기>'));
+});
+
+test('summary failure does not gate PDF creation or storage', () => {
+  assert.deepEqual(edges('Format Slack Message')[0].sort(), ['Build HTML Report', 'Send Inventory Alert']);
+  assert.equal(node('Send Inventory Alert').onError, 'continueRegularOutput');
+  assert.ok(!workflow.connections['Send Inventory Alert']);
+  const path = ['Build HTML Report', 'Convert HTML to File', 'Generate PDF',
+    'Search Existing Report', 'Restore PDF Data', 'Check Report Exists'];
+  path.slice(1).forEach((name, i) => assert.deepEqual(edges(path[i]), [[name]]));
+});
+
+test('all connection endpoints and named expression references resolve', () => {
+  const names = new Set(workflow.nodes.map(n => n.name));
+  assert.equal(names.size, workflow.nodes.length);
+  for (const [name, outputs] of Object.entries(workflow.connections)) {
+    assert.ok(names.has(name));
+    for (const branches of Object.values(outputs)) {
+      for (const edge of branches.flat()) assert.ok(names.has(edge.node));
+    }
+  }
+  for (const n of workflow.nodes) {
+    for (const ref of JSON.stringify(n.parameters).matchAll(/\$\('([^']+)'\)/g)) {
+      assert.ok(names.has(ref[1]));
+    }
+  }
+});
+
+test('shared workflow contains no deployment metadata or embedded service secrets', () => {
+  for (const key of ['meta', 'id', 'versionId', 'staticData']) assert.ok(!(key in workflow));
+  assert.equal(params('Share PDF Report').channelId.value, 'YOUR_SLACK_CHANNEL_ID');
+  assert.equal(params('Save PDF Report').driveId.value, 'My Drive');
+  const forbidden = /docs\.google\.com|hooks\.slack\.com|xox[a-z]-|AIza[\w-]{30}|ya29\.|bearer\s+\S+|"(?:apiKey|accessToken|clientSecret|refreshToken|credentials|webhookId|instanceId)"\s*:/i;
+  assert.ok(!forbidden.test(JSON.stringify(workflow)));
 });
