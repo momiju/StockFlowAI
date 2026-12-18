@@ -261,11 +261,7 @@
           "value": "YOUR_REPORTS_FOLDER_ID"
         },
         "options": {
-          "fields": [
-            "id",
-            "name",
-            "webViewLink"
-          ]
+          "simplifyOutput": false
         }
       },
       "type": "n8n-nodes-base.googleDrive",
@@ -389,6 +385,314 @@
       ],
       "id": "b11fddf3-85ee-464a-a3a6-a7abf5fcee67",
       "name": "Update PDF Report"
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst items = $input.all();\nconst now = new Date().toISOString();\nconst seen = new Set();\n\n// 발주 검토가 필요한 상품 추출\nreturn items\n  .map(item => item.json)\n  .filter(row =>\n    row.needs_order === true &&\n    Number(row.recommended_order_qty) > 0\n  )\n  .map(row => {\n    const referenceDate = String(row.reference_date ?? '').trim();\n    const storeId = String(row.store_id ?? '').trim();\n    const productId = String(row.product_id ?? '').trim();\n\n    if (!referenceDate || !storeId || !productId) {\n      throw new Error('발주 요청 필수 정보가 누락되었습니다.');\n    }\n\n    const requestId = `${referenceDate}_${storeId}_${productId}`;\n\n    if (seen.has(requestId)) {\n      throw new Error(`중복 발주 요청: ${requestId}`);\n    }\n\n    seen.add(requestId);\n\n    return {\n      json: {\n        request_id: requestId,\n        reference_date: referenceDate,\n        store_id: storeId,\n        product_id: productId,\n        product_name: row.product_name,\n        category: row.category,\n        supplier: row.supplier,\n        current_stock: Number(row.current_stock),\n        avg_daily_sales: Number(row.avg_daily_sales),\n        reorder_point: Number(row.reorder_point),\n        target_stock: Number(row.target_stock),\n        risk_level: row.risk_level,\n        recommended_order_qty: Number(row.recommended_order_qty),\n        review_status: 'PENDING',\n        approved_order_qty: '',\n        reviewer: '',\n        reviewed_at: '',\n        memo: '',\n        created_at: now,\n        updated_at: now\n      }\n    };\n  });\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        688,
+        336
+      ],
+      "id": "19ba67d9-a1e6-4d92-94ee-ec8894a76060",
+      "name": "Prepare Purchase Orders"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_SPREADSHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_PURCHASE_ORDERS_SHEET_ID"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        912,
+        336
+      ],
+      "id": "c4d69142-b8fb-4237-9865-d1e2f0ef4c77",
+      "name": "Get Existing Purchase Orders",
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// 이번 실행에서 생성된 발주 요청\nconst candidates = $('Prepare Purchase Orders').all();\n\n// Google Sheets에 저장된 기존 발주 요청\nconst existingRows = $input.all().map(item => item.json);\n\nconst existingIds = new Set();\n\nfor (const row of existingRows) {\n  if (!row || typeof row !== 'object' || Array.isArray(row)) {\n    throw new Error('기존 발주 요청 조회 결과가 올바르지 않습니다.');\n  }\n\n  // 빈 시트에서 반환된 빈 객체는 제외\n  if (existingRows.length === 1 && Object.keys(row).length === 0) {\n    continue;\n  }\n\n  const id = typeof row.request_id === 'string' ? row.request_id.trim() : '';\n\n  if ('error' in row || !id) {\n    throw new Error('기존 발주 요청 조회 결과가 올바르지 않습니다.');\n  }\n\n  if (existingIds.has(id)) {\n    throw new Error(`기존 시트에 중복 요청이 존재합니다: ${id}`);\n  }\n\n  existingIds.add(id);\n}\n\n// 아직 등록되지 않은 발주 요청만 반환\nreturn candidates\n  .filter(item => !existingIds.has(item.json.request_id))\n  .map(item => ({\n    json: item.json\n  }));"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1136,
+        336
+      ],
+      "id": "1fc74cef-5c49-41bd-8a84-dd65979fc1d2",
+      "name": "Filter New Purchase Orders"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_SPREADSHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_PURCHASE_ORDERS_SHEET_ID"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "request_id",
+              "displayName": "request_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "reference_date",
+              "displayName": "reference_date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "store_id",
+              "displayName": "store_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "product_id",
+              "displayName": "product_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "product_name",
+              "displayName": "product_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "category",
+              "displayName": "category",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "supplier",
+              "displayName": "supplier",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "current_stock",
+              "displayName": "current_stock",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "avg_daily_sales",
+              "displayName": "avg_daily_sales",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "reorder_point",
+              "displayName": "reorder_point",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "target_stock",
+              "displayName": "target_stock",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "risk_level",
+              "displayName": "risk_level",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "recommended_order_qty",
+              "displayName": "recommended_order_qty",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "review_status",
+              "displayName": "review_status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "approved_order_qty",
+              "displayName": "approved_order_qty",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "reviewer",
+              "displayName": "reviewer",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "reviewed_at",
+              "displayName": "reviewed_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "memo",
+              "displayName": "memo",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "created_at",
+              "displayName": "created_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "updated_at",
+              "displayName": "updated_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {
+          "handlingExtraData": "error"
+        }
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1360,
+        336
+      ],
+      "id": "7858576a-872b-4f15-93c3-58c0a9bef6cf",
+      "name": "Save Purchase Orders"
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 9,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        144,
+        -128
+      ],
+      "id": "244c63ae-8870-4003-94cf-a85ef249110c",
+      "name": "Schedule Trigger"
     }
   ],
   "pinData": {},
@@ -420,6 +724,11 @@
         [
           {
             "node": "Summarize Inventory",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Prepare Purchase Orders",
             "type": "main",
             "index": 0
           }
@@ -580,12 +889,60 @@
           }
         ]
       ]
+    },
+    "Prepare Purchase Orders": {
+      "main": [
+        [
+          {
+            "node": "Get Existing Purchase Orders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Existing Purchase Orders": {
+      "main": [
+        [
+          {
+            "node": "Filter New Purchase Orders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter New Purchase Orders": {
+      "main": [
+        [
+          {
+            "node": "Save Purchase Orders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Get row(s) in sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     }
   },
   "active": false,
   "settings": {
     "executionOrder": "v1",
-    "binaryMode": "separate"
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false,
+    "timezone": "Asia/Seoul"
   },
   "nodeGroups": [],
   "tags": []

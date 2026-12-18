@@ -216,8 +216,14 @@ test('Drive search and upload use one folder and exact filename', () => {
 test('both Drive writes return link fields and reach the same Slack node', () => {
   for (const name of ['Update PDF Report', 'Save PDF Report']) {
     assert.deepEqual(edges(name), [['Share PDF Report']]);
-    assert.ok(params(name).options.fields.includes('webViewLink'));
-    assert.ok(params(name).options.fields.includes('name'));
+    const options = params(name).options;
+    if (name === 'Save PDF Report') {
+      // The latest upload node requests the full Drive response.
+      assert.equal(options.simplifyOutput, false);
+    } else {
+      assert.ok(options.fields.includes('webViewLink'));
+      assert.ok(options.fields.includes('name'));
+    }
   }
 });
 
